@@ -33,18 +33,39 @@ const KEY = 'sidenote.feedback.v1'
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 const runtime = getRuntimeInfo().catch(() => null)
 
+function restoreItem(value: unknown): FeedbackItem | undefined {
+  if (!value || typeof value !== 'object') return
+  const { id, category, text, version, platform, createdAt, status, attempts, issueUrl, issueNumber, error } =
+    value as Record<string, unknown>
+  if (
+    typeof id !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(id) ||
+    (category !== 'bug' && category !== 'idea' && category !== 'other') ||
+    (status !== 'queued' && status !== 'sending' && status !== 'sent' && status !== 'failed') ||
+    typeof text !== 'string' || text.length > 2000 || (status !== 'sent' && !text.trim()) ||
+    typeof version !== 'string' || version.length > 40 ||
+    typeof platform !== 'string' || platform.length > 20 ||
+    typeof createdAt !== 'number' || !Number.isInteger(createdAt) || createdAt < 0 ||
+    Number.isNaN(new Date(createdAt).getTime())
+  ) return
+
+  return {
+    id, category, text, version, platform, createdAt,
+    status: status === 'sending' ? 'queued' : status,
+    // Missing or corrupt counts must never turn the retry delay into NaN.
+    attempts: typeof attempts === 'number' && Number.isSafeInteger(attempts) && attempts >= 0 ? attempts : 0,
+    issueUrl: typeof issueUrl === 'string' ? issueUrl : undefined,
+    issueNumber: typeof issueNumber === 'number' && Number.isSafeInteger(issueNumber) ? issueNumber : undefined,
+    error: typeof error === 'string' ? error : undefined,
+  }
+}
+
 function load(): FeedbackItem[] {
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter((item): item is FeedbackItem =>
-        !!item && typeof item.id === 'string' && typeof item.text === 'string' &&
-        ['queued', 'sending', 'sent', 'failed'].includes(item.status),
-      )
-      .map(item => ({ ...item, status: item.status === 'sending' ? 'queued' : item.status }))
+    return parsed.map(restoreItem).filter(item => item !== undefined)
   } catch {
     return []
   }
